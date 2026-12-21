@@ -97,24 +97,67 @@
       </div>
       <button class="btn btn-success" id="check-btn" onclick="checkMultiAnswer()">Проверить ответ</button>
       <button class="btn" id="next-q-btn" style="display:none;" onclick="nextQuestion()">Следующий вопрос</button>
-    </div>
+       <button class="btn btn-ghost" onclick="resetQuiz()">Сбросить прогресс по тесту</button>
+   </div>
   </div>
   <script src="data.js"></script>
-  <script>
+    <script>
     let currentEra = "", cardIdx = 0, isFlipped = false, qIdx = 0, score = 0, checked = false, chosen = new Set(), mIdx = 0, mChecked = false;
+    let solvedQuestions = new Set();
+
+    function saveAppState() {
+      localStorage.setItem("ege_last_era", currentEra);
+      localStorage.setItem("ege_state_" + currentEra, JSON.stringify({
+        cardIdx,
+        qIdx,
+        score,
+        mIdx,
+        solved: [...solvedQuestions]
+      }));
+    }
+
+    function loadEraState(eraKey) {
+      const saved = JSON.parse(localStorage.getItem("ege_state_" + eraKey) || "{}");
+      const era = window.DATA[eraKey];
+      cardIdx = (saved.cardIdx >= 0 && saved.cardIdx < era.cards.length) ? saved.cardIdx : 0;
+      qIdx = (saved.qIdx >= 0 && saved.qIdx < era.quiz.length) ? saved.qIdx : 0;
+      mIdx = (saved.mIdx >= 0 && saved.mIdx < era.matches.length) ? saved.mIdx : 0;
+      solvedQuestions = new Set(Array.isArray(saved.solved) ? saved.solved : []);
+      score = typeof saved.score === "number" ? saved.score : solvedQuestions.size;
+      isFlipped = false;
+    }
+
     function initApp() {
       const sel = document.getElementById("era-select"); sel.innerHTML = "";
       const keys = Object.keys(window.DATA || {}); if (!keys.length) return;
       keys.forEach(k => { const opt = document.createElement("option"); opt.value = k; opt.textContent = window.DATA[k].name; sel.appendChild(opt); });
-      currentEra = keys[0]; renderAll();
+      const savedEra = localStorage.getItem("ege_last_era");
+      currentEra = (savedEra && window.DATA[savedEra]) ? savedEra : keys[0];
+      sel.value = currentEra;
+      loadEraState(currentEra);
+      renderAll();
+      const savedTab = localStorage.getItem("ege_last_tab");
+      if (savedTab && document.getElementById(savedTab)) {
+        const btn = document.querySelector(`.tab-btn[onclick*="'${savedTab}'"]`);
+        if (btn) switchTab(savedTab, btn);
+      }
     }
+
     function getKnownSet() { return new Set(JSON.parse(localStorage.getItem("hk_" + currentEra) || "[]")); }
-    function changeEra() { currentEra = document.getElementById("era-select").value; cardIdx = 0; isFlipped = false; qIdx = 0; score = 0; mIdx = 0; renderAll(); }
+
+    function changeEra() {
+      currentEra = document.getElementById("era-select").value;
+      loadEraState(currentEra);
+      saveAppState();
+      renderAll();
+    }
+
     function renderAll() {
       const era = window.DATA[currentEra], box = document.getElementById("theory-list"); box.innerHTML = "";
       era.theory.forEach(t => { const d = document.createElement("div"); d.className = "theory-item"; d.innerHTML = `<div class="theory-title">${t.title}</div><p class="theory-text">${t.text}</p>`; box.appendChild(d); });
       renderCard(); renderMatch(); renderQuestion();
     }
+
     function renderCard() {
       const cards = window.DATA[currentEra].cards, ks = getKnownSet(), item = cards[cardIdx];
       document.getElementById("card-counter").textContent = `Дата ${cardIdx + 1} из ${cards.length}`;
@@ -122,9 +165,25 @@
       document.getElementById("card-side").textContent = isFlipped ? "Событие" : "Дата";
       document.getElementById("card-text").textContent = isFlipped ? item.back : item.front;
     }
+
     function flipCard() { isFlipped = !isFlipped; renderCard(); }
-    function nextCard(ok) { const ks = getKnownSet(); ok ? ks.add(cardIdx) : ks.delete(cardIdx); localStorage.setItem("hk_" + currentEra, JSON.stringify([...ks])); cardIdx = (cardIdx + 1) % window.DATA[currentEra].cards.length; isFlipped = false; renderCard(); }
-    function resetCards() { localStorage.removeItem("hk_" + currentEra); cardIdx = 0; isFlipped = false; renderCard(); }
+
+    function nextCard(ok) {
+      const ks = getKnownSet();
+      ok ? ks.add(cardIdx) : ks.delete(cardIdx);
+      localStorage.setItem("hk_" + currentEra, JSON.stringify([...ks]));
+      cardIdx = (cardIdx + 1) % window.DATA[currentEra].cards.length;
+      isFlipped = false;
+      saveAppState();
+      renderCard();
+    }
+
+    function resetCards() {
+      localStorage.removeItem("hk_" + currentEra);
+      cardIdx = 0; isFlipped = false;
+      saveAppState();
+      renderCard();
+    }
     function renderMatch() {
       mChecked = false; const m = window.DATA[currentEra].matches[mIdx];
       document.getElementById("m-title").textContent = m.title; document.getElementById("m-explain").style.display = "none";
@@ -137,6 +196,7 @@
         row.innerHTML = `<div class="match-label">${lbl}</div><select class="match-select" id="msel-${rI}">${opts}</select>`; box.appendChild(row);
       });
     }
+
     function checkMatch() {
       if (mChecked) return; const m = window.DATA[currentEra].matches[mIdx];
       for (let i = 0; i < m.left.length; i++) if (document.getElementById("msel-" + i).value === "-1") { alert("Выберите вариант для каждого пункта!"); return; }
@@ -146,10 +206,18 @@
       document.getElementById("m-check-btn").style.display = "none";
       const nb = document.getElementById("m-next-btn"); nb.textContent = window.DATA[currentEra].matches.length > 1 ? "Следующее задание" : "Решить заново"; nb.style.display = "block";
     }
-    function nextMatch() { mIdx = (mIdx + 1) % window.DATA[currentEra].matches.length; renderMatch(); }
+
+    function nextMatch() {
+      mIdx = (mIdx + 1) % window.DATA[currentEra].matches.length;
+      saveAppState();
+      renderMatch();
+    }
+
     function renderQuestion() {
       checked = false; chosen.clear(); const quiz = window.DATA[currentEra].quiz, q = quiz[qIdx];
-      document.getElementById("quiz-counter").textContent = `Задание ${qIdx + 1} из ${quiz.length}`; document.getElementById("score-counter").textContent = `Идеально: ${score}`;
+      const doneMark = solvedQuestions.has(qIdx) ? " ✓" : "";
+      document.getElementById("quiz-counter").textContent = `Задание ${qIdx + 1} из ${quiz.length}${doneMark}`;
+      document.getElementById("score-counter").textContent = `Идеально: ${score}`;
       document.getElementById("q-text").textContent = q.question; document.getElementById("q-explain").style.display = "none";
       document.getElementById("check-btn").style.display = "block"; document.getElementById("next-q-btn").style.display = "none";
       const box = document.getElementById("q-options"); box.innerHTML = "";
@@ -158,19 +226,47 @@
         b.onclick = () => { if (!checked) { chosen.has(i) ? (chosen.delete(i), b.classList.remove("selected")) : (chosen.add(i), b.classList.add("selected")); } }; box.appendChild(b);
       });
     }
+
     function checkMultiAnswer() {
       if (checked) return; if (!chosen.size) { alert("Выберите хотя бы один вариант!"); return; }
       checked = true; const q = window.DATA[currentEra].quiz[qIdx], rs = new Set(q.answers), btns = document.querySelectorAll(".option");
       let okAll = chosen.size === rs.size;
       btns.forEach((b, i) => { b.classList.remove("selected"); if (rs.has(i) && chosen.has(i)) b.classList.add("correct"); else if (!rs.has(i) && chosen.has(i)) { b.classList.add("wrong"); okAll = false; } else if (rs.has(i) && !chosen.has(i)) { b.classList.add("missed"); okAll = false; } });
-      if (okAll) { score++; document.getElementById("score-counter").textContent = `Идеально: ${score}`; }
+      if (okAll && !solvedQuestions.has(qIdx)) {
+        solvedQuestions.add(qIdx);
+        score = solvedQuestions.size;
+        document.getElementById("score-counter").textContent = `Идеально: ${score}`;
+        document.getElementById("quiz-counter").textContent = `Задание ${qIdx + 1} из ${window.DATA[currentEra].quiz.length} ✓`;
+      }
+      saveAppState();
       const exp = document.getElementById("q-explain"); exp.innerHTML = `<strong>Верные цифры: ${q.answers.map(n => n + 1).join(", ")}.</strong><br>${q.explanation}`; exp.style.display = "block";
       document.getElementById("check-btn").style.display = "none";
       const nb = document.getElementById("next-q-btn"); nb.textContent = qIdx + 1 < window.DATA[currentEra].quiz.length ? "Следующее задание" : "Пройти тест заново"; nb.style.display = "block";
     }
-    function nextQuestion() { const qz = window.DATA[currentEra].quiz; qIdx + 1 < qz.length ? qIdx++ : (qIdx = 0, score = 0); renderQuestion(); }
-    function switchTab(id, btn) { document.querySelectorAll(".section").forEach(s => s.classList.remove("active")); document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active")); document.getElementById(id).classList.add("active"); btn.classList.add("active"); }
+
+    function nextQuestion() {
+      const qz = window.DATA[currentEra].quiz;
+      qIdx = (qIdx + 1 < qz.length) ? qIdx + 1 : 0;
+      saveAppState();
+      renderQuestion();
+    }
+
+    function resetQuiz() {
+      qIdx = 0; score = 0; solvedQuestions.clear();
+      saveAppState();
+      renderQuestion();
+    }
+
+    function switchTab(id, btn) {
+      document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById(id).classList.add("active");
+      btn.classList.add("active");
+      localStorage.setItem("ege_last_tab", id);
+    }
+
     initApp();
   </script>
+
 </body>
 </html>
