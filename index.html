@@ -78,6 +78,7 @@
       <button class="btn btn-ghost" onclick="resetCards()">Сбросить прогресс по разделу</button>
     </div>
     <div id="match" class="section">
+         <div class="stats"><span id="match-counter"></span><span id="match-score-counter"></span></div>
       <div class="card-box">
         <p class="q-title" id="m-title"></p>
         <div class="q-hint">Задание ЕГЭ №1 / №3 / №5: подберите пару к каждому пункту</div>
@@ -86,7 +87,8 @@
       </div>
       <button class="btn btn-success" id="m-check-btn" onclick="checkMatch()">Проверить соответствие</button>
       <button class="btn" id="m-next-btn" style="display:none;" onclick="nextMatch()">Следующее задание</button>
-    </div>
+       <button class="btn btn-ghost" onclick="resetMatch()">Сбросить прогресс по соответствиям</button>
+   </div>
     <div id="quiz" class="section">
       <div class="stats"><span id="quiz-counter"></span><span id="score-counter"></span></div>
       <div class="card-box">
@@ -101,18 +103,22 @@
    </div>
   </div>
   <script src="data.js"></script>
-    <script>
-    let currentEra = "", cardIdx = 0, isFlipped = false, qIdx = 0, score = 0, checked = false, chosen = new Set(), mIdx = 0, mChecked = false;
-    let solvedQuestions = new Set();
+      <script>
+    let currentEra = "", cardIdx = 0, isFlipped = false, qIdx = 0, checked = false, chosen = new Set(), mIdx = 0, mChecked = false;
+    let quizPoints = {}, matchPoints = {};
+
+    function getTotalPoints(obj) {
+      return Object.values(obj).reduce((sum, val) => sum + (Number(val) || 0), 0);
+    }
 
     function saveAppState() {
       localStorage.setItem("ege_last_era", currentEra);
       localStorage.setItem("ege_state_" + currentEra, JSON.stringify({
         cardIdx,
         qIdx,
-        score,
         mIdx,
-        solved: [...solvedQuestions]
+        quizPoints,
+        matchPoints
       }));
     }
 
@@ -122,8 +128,11 @@
       cardIdx = (saved.cardIdx >= 0 && saved.cardIdx < era.cards.length) ? saved.cardIdx : 0;
       qIdx = (saved.qIdx >= 0 && saved.qIdx < era.quiz.length) ? saved.qIdx : 0;
       mIdx = (saved.mIdx >= 0 && saved.mIdx < era.matches.length) ? saved.mIdx : 0;
-      solvedQuestions = new Set(Array.isArray(saved.solved) ? saved.solved : []);
-      score = typeof saved.score === "number" ? saved.score : solvedQuestions.size;
+      quizPoints = saved.quizPoints && typeof saved.quizPoints === "object" ? saved.quizPoints : {};
+      matchPoints = saved.matchPoints && typeof saved.matchPoints === "object" ? saved.matchPoints : {};
+      if (!Object.keys(quizPoints).length && Array.isArray(saved.solved)) {
+        saved.solved.forEach(idx => { quizPoints[idx] = 2; });
+      }
       isFlipped = false;
     }
 
@@ -184,8 +193,17 @@
       saveAppState();
       renderCard();
     }
+    function updateMatchStats() {
+      const matches = window.DATA[currentEra].matches;
+      const pts = matchPoints[mIdx];
+      const mark = pts !== undefined ? ` (${pts}/2 б.)` : "";
+      document.getElementById("match-counter").textContent = `Задание ${mIdx + 1} из ${matches.length}${mark}`;
+      document.getElementById("match-score-counter").textContent = `Баллы: ${getTotalPoints(matchPoints)} из ${matches.length * 2}`;
+    }
+
     function renderMatch() {
       mChecked = false; const m = window.DATA[currentEra].matches[mIdx];
+      updateMatchStats();
       document.getElementById("m-title").textContent = m.title; document.getElementById("m-explain").style.display = "none";
       document.getElementById("m-check-btn").style.display = "block"; document.getElementById("m-next-btn").style.display = "none";
       const box = document.getElementById("m-rows"); box.innerHTML = "";
@@ -201,8 +219,23 @@
       if (mChecked) return; const m = window.DATA[currentEra].matches[mIdx];
       for (let i = 0; i < m.left.length; i++) if (document.getElementById("msel-" + i).value === "-1") { alert("Выберите вариант для каждого пункта!"); return; }
       mChecked = true;
-      m.left.forEach((_, i) => { const s = document.getElementById("msel-" + i); s.disabled = true; s.classList.add(Number(s.value) === m.ans[i] ? "ok" : "bad"); });
-      const exp = document.getElementById("m-explain"); exp.innerHTML = `<strong>Разбор:</strong><br>${m.exp}`; exp.style.display = "block";
+      let errors = 0;
+      m.left.forEach((_, i) => {
+        const s = document.getElementById("msel-" + i);
+        s.disabled = true;
+        const isOk = Number(s.value) === m.ans[i];
+        if (!isOk) errors++;
+        s.classList.add(isOk ? "ok" : "bad");
+      });
+      const earned = errors === 0 ? 2 : (errors === 1 ? 1 : 0);
+      if (matchPoints[mIdx] === undefined || earned > matchPoints[mIdx]) {
+        matchPoints[mIdx] = earned;
+      }
+      saveAppState();
+      updateMatchStats();
+      const exp = document.getElementById("m-explain");
+      exp.innerHTML = `<strong>Начислено баллов: ${earned} из 2 (ошибок: ${errors}).</strong><br><strong>Разбор:</strong><br>${m.exp}`;
+      exp.style.display = "block";
       document.getElementById("m-check-btn").style.display = "none";
       const nb = document.getElementById("m-next-btn"); nb.textContent = window.DATA[currentEra].matches.length > 1 ? "Следующее задание" : "Решить заново"; nb.style.display = "block";
     }
@@ -213,11 +246,23 @@
       renderMatch();
     }
 
+    function resetMatch() {
+      mIdx = 0; matchPoints = {};
+      saveAppState();
+      renderMatch();
+    }
+
+    function updateQuizStats() {
+      const quiz = window.DATA[currentEra].quiz;
+      const pts = quizPoints[qIdx];
+      const mark = pts !== undefined ? ` (${pts}/2 б.)` : "";
+      document.getElementById("quiz-counter").textContent = `Задание ${qIdx + 1} из ${quiz.length}${mark}`;
+      document.getElementById("score-counter").textContent = `Баллы: ${getTotalPoints(quizPoints)} из ${quiz.length * 2}`;
+    }
+
     function renderQuestion() {
       checked = false; chosen.clear(); const quiz = window.DATA[currentEra].quiz, q = quiz[qIdx];
-      const doneMark = solvedQuestions.has(qIdx) ? " ✓" : "";
-      document.getElementById("quiz-counter").textContent = `Задание ${qIdx + 1} из ${quiz.length}${doneMark}`;
-      document.getElementById("score-counter").textContent = `Идеально: ${score}`;
+      updateQuizStats();
       document.getElementById("q-text").textContent = q.question; document.getElementById("q-explain").style.display = "none";
       document.getElementById("check-btn").style.display = "block"; document.getElementById("next-q-btn").style.display = "none";
       const box = document.getElementById("q-options"); box.innerHTML = "";
@@ -230,16 +275,22 @@
     function checkMultiAnswer() {
       if (checked) return; if (!chosen.size) { alert("Выберите хотя бы один вариант!"); return; }
       checked = true; const q = window.DATA[currentEra].quiz[qIdx], rs = new Set(q.answers), btns = document.querySelectorAll(".option");
-      let okAll = chosen.size === rs.size;
-      btns.forEach((b, i) => { b.classList.remove("selected"); if (rs.has(i) && chosen.has(i)) b.classList.add("correct"); else if (!rs.has(i) && chosen.has(i)) { b.classList.add("wrong"); okAll = false; } else if (rs.has(i) && !chosen.has(i)) { b.classList.add("missed"); okAll = false; } });
-      if (okAll && !solvedQuestions.has(qIdx)) {
-        solvedQuestions.add(qIdx);
-        score = solvedQuestions.size;
-        document.getElementById("score-counter").textContent = `Идеально: ${score}`;
-        document.getElementById("quiz-counter").textContent = `Задание ${qIdx + 1} из ${window.DATA[currentEra].quiz.length} ✓`;
+      let errors = 0;
+      btns.forEach((b, i) => {
+        b.classList.remove("selected");
+        if (rs.has(i) && chosen.has(i)) b.classList.add("correct");
+        else if (!rs.has(i) && chosen.has(i)) { b.classList.add("wrong"); errors++; }
+        else if (rs.has(i) && !chosen.has(i)) { b.classList.add("missed"); errors++; }
+      });
+      const earned = errors === 0 ? 2 : (errors === 1 ? 1 : 0);
+      if (quizPoints[qIdx] === undefined || earned > quizPoints[qIdx]) {
+        quizPoints[qIdx] = earned;
       }
       saveAppState();
-      const exp = document.getElementById("q-explain"); exp.innerHTML = `<strong>Верные цифры: ${q.answers.map(n => n + 1).join(", ")}.</strong><br>${q.explanation}`; exp.style.display = "block";
+      updateQuizStats();
+      const exp = document.getElementById("q-explain");
+      exp.innerHTML = `<strong>Начислено баллов: ${earned} из 2 (ошибок: ${errors}).</strong><br><strong>Верные цифры: ${q.answers.map(n => n + 1).join(", ")}.</strong><br>${q.explanation}`;
+      exp.style.display = "block";
       document.getElementById("check-btn").style.display = "none";
       const nb = document.getElementById("next-q-btn"); nb.textContent = qIdx + 1 < window.DATA[currentEra].quiz.length ? "Следующее задание" : "Пройти тест заново"; nb.style.display = "block";
     }
@@ -252,7 +303,7 @@
     }
 
     function resetQuiz() {
-      qIdx = 0; score = 0; solvedQuestions.clear();
+      qIdx = 0; quizPoints = {};
       saveAppState();
       renderQuestion();
     }
